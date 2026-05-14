@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import httpx
+from pydantic import ValidationError
+
+from app.models.redaction import LlmDetectionResult
+from app.settings import settings
+
+
+class LocalLlmClient:
+    def __init__(self, base_url: str | None = None, model: str | None = None) -> None:
+        self.base_url = (base_url or settings.ollama_base_url).rstrip("/")
+        self.model = model or settings.ollama_model
+
+    async def generate_json(self, prompt: str) -> tuple[dict[str, Any], list[str]]:
+        warnings: list[str] = []
+        payload = {
+            "model": self.model,
+            "prompt": f"/no_think\n{prompt}",
+            "stream": False,
+            "format": "json",
+            "think": False,
+            "options": {"temperature": 0},
+        }
+        try:
+            async with httpx.AsyncClient(timeout=180) as client:
+                response = await client.post(f"{self.base_url}/api/generate", json=payload)
+                response.raise_for_status()
+                body = response.json()
+                raw = body.get("response") or body.get("thinking") or ""
+        except Exception as exc:
+            return {}, [f"Ollama request failed: {exc}"]
+
+        parsed, repair_warning = parse_json_lenient(raw)
+        if repair_warning:
+            warnings.append(repair_warning)
+        if parsed:
+            return parsed, warnings
+
+        repaired, repair_warnings = await self.repair_json(raw)
+        warnings.extend(repair_warnings)
+        if repaired:
+            return repaired, warnings
+        return {}, warnings
+
+    async def repair_json(self, raw: str) -> tuple[dict[str, Any], list[str]]:
+        if not raw.strip():
+            return {}, ["LLM response was empty and could not be repaired locally."]
+        repair_prompt = (
+            "/no_think\n"
+            "Convert this malformed model output into one valid JSON object only. "
+            "Do not include markdown or explanation. Preserve fields when possible.\n\n"
+            f"{raw}"
+        )
+        payload = {
+            "model": self.model,
+            "prompt": repair_prompt,
+            "stream": False,
+            "format": "json",
+            "think": False,
+            "options": {"temperature": 0},
+        }
+        try:
+            async with httpx.AsyncClient(timeout=60) as client:
+                response = await client.post(f"{self.base_url}/api/generate", json=payload)
+                response.raise_for_status()
+                body = response.json()
+                repaired_raw = body.get("response") or body.get("thinking") or ""
+        except Exception as exc:
+            return {}, [f"LLM JSON repair pass failed: {exc}"]
+        parsed, warning = parse_json_lenient(repaired_raw)
+        warnings = ["LLM response was repaired with a local Ollama JSON cleanup pass."]
+        if warning:
+            warnings.append(warning)
+        return parsed, warnings
+
+    async def list_models(self) -> tuple[bool, list[str], str]:
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                response = await client.get(f"{self.base_url}/api/tags")
+                response.raise_for_status()
+            models = [item.get("name", "") for item in response.json().get("models", []) if item.get("name")]
+            return True, models, "Connected to Ollama"
+        except Exception as exc:
+            return False, [], f"Could not connect to Ollama: {exc}"
+
+
+def load_prompt(name: str) -> str:
+    prompt_path = Path(__file__).resolve().parent.parent / "prompts" / name
+    return prompt_path.read_text(encoding="utf-8")
+
+
+def parse_json_lenient(raw: str) -> tuple[dict[str, Any], str | None]:
+    raw = raw.strip()
+    if raw.startswith("```"):
+        raw = re.sub(r"^```(?:json)?", "", raw, flags=re.IGNORECASE).strip()
+        raw = re.sub(r"```$", "", raw).strip()
+    try:
+        return json.loads(raw), None
+    except json.JSONDecodeError:
+        pass
+
+    candidate = extract_balanced_json_object(raw)
+    if candidate:
+        try:
+            return json.loads(candidate), "LLM response contained extra text; extracted JSON object locally."
+        except json.JSONDecodeError:
+            pass
+    return {}, "LLM response was not valid JSON and could not be repaired locally."
+
+
+def extract_balanced_json_object(raw: str) -> str | None:
+    start = raw.find("{")
+    if start < 0:
+        return None
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(raw)):
+        char = raw[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return raw[start : index + 1]
+    return None
+
+
+def validate_detection_payload(payload: dict[str, Any]) -> LlmDetectionResult:
+    if not payload:
+        return LlmDetectionResult(redactions=[], warnings=["No valid LLM payload returned."])
+    try:
+        return LlmDetectionResult.model_validate(payload)
+    except ValidationError as exc:
+        return LlmDetectionResult(redactions=[], warnings=[f"LLM JSON did not match the detection schema: {exc.errors()[0]['msg']}"])

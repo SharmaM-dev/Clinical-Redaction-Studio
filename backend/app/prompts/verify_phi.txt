@@ -1,0 +1,23 @@
+You are verifying a redacted clinical document.
+
+Return only valid JSON. Do not include markdown.
+
+Identify any possible remaining PHI or re-identification risks.
+
+Return:
+{
+  "possible_remaining_phi": [
+    {
+      "exact_text": "string",
+      "category": "string",
+      "confidence": 0.8,
+      "reason": "string",
+      "surrounding_context": "string"
+    }
+  ],
+  "verification_status": "pass|warning|fail",
+  "warnings": ["string"]
+}
+
+Redacted document text:
+{{DOCUMENT_TEXT}}

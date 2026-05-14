@@ -1,0 +1,62 @@
+You are generating a reusable redaction profile from a human-reviewed clinical document.
+
+Return only valid JSON. Do not include markdown or explanations outside JSON.
+
+The profile should capture:
+- document type
+- common headings
+- field labels whose values should be redacted
+- layout or anchor rules
+- semantic rules
+- never-redact rules
+- uncertainty rules
+
+Use the reviewed redactions as ground truth.
+
+Return this JSON schema:
+{
+  "profile_name": "string",
+  "document_type": "string",
+  "fingerprint": {
+    "headings": ["string"],
+    "common_labels": ["string"],
+    "layout_description": "string"
+  },
+  "field_rules": [
+    {
+      "label": "string",
+      "action": "redact_value_after_label",
+      "category": "string",
+      "confidence": 0.95
+    }
+  ],
+  "layout_rules": [
+    {
+      "anchor": "string",
+      "relative_position": "right|below|same_line|nearby",
+      "category": "string",
+      "action": "redact"
+    }
+  ],
+  "semantic_rules": [
+    {
+      "instruction": "string",
+      "category": "string",
+      "action": "redact",
+      "requires_llm_check": true
+    }
+  ],
+  "never_redact": ["string"],
+  "uncertainty_rules": [
+    {
+      "condition": "string",
+      "action": "send_to_review"
+    }
+  ]
+}
+
+Original document text:
+{{DOCUMENT_TEXT}}
+
+Reviewed redactions:
+{{REVIEWED_REDACTIONS}}
