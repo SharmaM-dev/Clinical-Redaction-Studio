@@ -8,8 +8,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
+    llm_provider: str = "ollama"
     ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "qwen2.5:7b"
+    ollama_model: str = "qwen3.5:4b"
+    llama_cpp_base_url: str = "http://127.0.0.1:18766"
+    llama_cpp_model: str = ""
+    model_dir: str = "data/models"
     database_url: str = "sqlite:///data/app.db"
     upload_dir: str = "data/uploads"
     export_dir: str = "data/exports"
@@ -28,7 +32,7 @@ settings = Settings()
 
 
 def ensure_data_dirs() -> None:
-    for path in [settings.upload_dir, settings.export_dir, settings.profile_dir, settings.db_path.parent]:
+    for path in [settings.upload_dir, settings.export_dir, settings.profile_dir, settings.model_dir, settings.db_path.parent]:
         resolve_project_path(path).mkdir(parents=True, exist_ok=True)
 
 

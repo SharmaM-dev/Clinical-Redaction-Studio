@@ -143,6 +143,51 @@ export interface VerificationResult {
   audit_report_path?: string;
 }
 
+export interface AppSettings {
+  llm_provider: "ollama" | "llama.cpp" | string;
+  ollama_base_url: string;
+  ollama_model: string;
+  llama_cpp_base_url: string;
+  llama_cpp_model: string;
+  model_dir: string;
+  mode: "balanced" | "strict" | "fast" | string;
+  automatically_review_low_confidence: boolean;
+  require_review_for_every_document: boolean;
+}
+
+export interface AppStoragePaths {
+  app_support: string;
+  models: string;
+  profiles: string;
+  working: string;
+  database: string;
+}
+
+export interface LocalModel {
+  name: string;
+  path: string;
+  size_bytes: number;
+}
+
+export interface ModelDownloadResult {
+  model: LocalModel;
+  path: string;
+}
+
+export interface ModelDownloadProgress {
+  filename: string;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  percent: number | null;
+  status: "downloading" | "complete" | string;
+}
+
+export interface LlamaServerStatus {
+  running: boolean;
+  url: string;
+  model_path: string | null;
+}
+
 export interface RedactionPreviewPage {
   page_number: number;
   width: number;

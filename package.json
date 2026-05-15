@@ -8,6 +8,9 @@
   "scripts": {
     "dev": "npm --workspace apps/desktop run dev",
     "tauri:dev": "npm --workspace apps/desktop run tauri:dev",
-    "build": "npm --workspace apps/desktop run build"
+    "tauri:build": "npm --workspace apps/desktop exec tauri build",
+    "build": "npm --workspace apps/desktop run build",
+    "build:backend-sidecar": "bash scripts/build_backend_sidecar.sh",
+    "build:llama-sidecar": "bash scripts/build_llama_cpp_sidecar.sh"
   }
 }

@@ -21,12 +21,12 @@ async def generate_profile(document_id: str, document_text: str, reviewed_redact
 
     if not payload:
         payload = heuristic_profile(document_text, reviewed_redactions)
-        warnings.append("Generated profile with local heuristics because Ollama did not return valid JSON.")
+        warnings.append("Generated profile with local heuristics because the local LLM did not return valid JSON.")
 
     now = datetime.utcnow()
     profile = RedactionProfile(
         id=f"prof_{uuid.uuid4().hex[:12]}",
-        name=payload.get("profile_name") or "Clinical Redaction Profile",
+        name=payload.get("profile_name") or "Phi Shield Redaction Profile",
         document_type=payload.get("document_type") or "Clinical document",
         created_from_document_id=document_id,
         fingerprint_json=payload.get("fingerprint") or {},
@@ -61,7 +61,7 @@ def heuristic_profile(document_text: str, reviewed_redactions: list[dict]) -> di
 
     categories = sorted({item.get("category", "UNKNOWN") for item in reviewed_redactions})
     return {
-        "profile_name": "Clinical Redaction Profile",
+        "profile_name": "Phi Shield Redaction Profile",
         "document_type": "Clinical document",
         "fingerprint": {"headings": headings, "common_labels": [], "layout_description": "Learned from reviewed sample."},
         "field_rules": dedupe_rules(field_rules),

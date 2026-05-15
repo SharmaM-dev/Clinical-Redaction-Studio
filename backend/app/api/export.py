@@ -8,6 +8,7 @@ from app.api.common import get_document_or_404, reviewed_from_row
 from app.services.audit import write_audit_report
 from app.services.docx_redactor import redact_docx
 from app.services.pdf_redactor import redact_pdf
+from app.services.runtime_settings import selected_model_name
 from app.services.verification import verify_exported_document
 from app.settings import resolve_project_path, settings
 from app.storage import db
@@ -50,7 +51,7 @@ async def export_document(document_id: str):
     audit_path = write_audit_report(
         document_filename=document.filename,
         profile_used=None,
-        model_name=settings.ollama_model,
+        model_name=selected_model_name(),
         redactions=redactions,
         reviewed_by_user=True,
         verification_result=verification.model_dump(),

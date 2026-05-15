@@ -10,7 +10,14 @@ data/app.db
 data/uploads/*
 data/exports/*
 data/profiles/*
+data/models/*
 backend/data/
+apps/desktop/src-tauri/binaries/clinical-redaction-backend-*
+apps/desktop/src-tauri/binaries/llama-server-*
+build/
+clinical-redaction-backend.spec
+.cache/
 !data/uploads/.gitkeep
 !data/exports/.gitkeep
 !data/profiles/.gitkeep
+!data/models/.gitkeep

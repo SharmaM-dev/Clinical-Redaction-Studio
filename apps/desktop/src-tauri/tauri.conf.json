@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Clinical Redaction Studio",
+  "productName": "Phi Shield",
   "version": "0.1.0",
-  "identifier": "com.clinicalredaction.studio",
+  "identifier": "com.phishield.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Clinical Redaction Studio",
+        "title": "Phi Shield",
         "width": 1280,
         "height": 860,
         "minWidth": 1040,
@@ -26,6 +26,13 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": []
+    "externalBin": [
+      "binaries/clinical-redaction-backend",
+      "binaries/llama-server"
+    ],
+    "icon": [
+      "icons/icon.icns",
+      "icons/icon.png"
+    ]
   }
 }

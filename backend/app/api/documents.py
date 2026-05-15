@@ -180,16 +180,22 @@ def parse_document_endpoint(document_id: str):
 @router.post("/{document_id}/analyze", response_model=AnalyzeResponse)
 async def analyze_document(document_id: str) -> AnalyzeResponse:
     document = get_document_or_404(document_id)
-    parsed = load_parsed_document(document.parsed_text_path) if document.parsed_text_path else parse_document_endpoint(document_id)
-    if not hasattr(parsed, "text"):
-        parsed = load_parsed_document(get_document_or_404(document_id).parsed_text_path or "")
+    try:
+        parsed = load_parsed_document(document.parsed_text_path) if document.parsed_text_path else parse_document_endpoint(document_id)
+        if not hasattr(parsed, "text"):
+            parsed = load_parsed_document(get_document_or_404(document_id).parsed_text_path or "")
 
-    db.update_document(document_id, {"status": "analyzing"})
-    candidates, warnings = await detect_phi(parsed)
-    for candidate in candidates:
-        db.upsert_candidate(candidate.model_dump())
-    db.update_document(document_id, {"status": "ready_for_review"})
-    return AnalyzeResponse(document_id=document_id, candidates=candidates, warnings=warnings)
+        db.update_document(document_id, {"status": "analyzing"})
+        candidates, warnings = await detect_phi(parsed)
+        for candidate in candidates:
+            db.upsert_candidate(candidate.model_dump())
+        db.update_document(document_id, {"status": "ready_for_review"})
+        return AnalyzeResponse(document_id=document_id, candidates=candidates, warnings=warnings)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        db.update_document(document_id, {"status": "error", "metadata_json": {"error": str(exc)}})
+        raise HTTPException(status_code=500, detail=f"Could not analyze document: {exc}") from exc
 
 
 @router.get("/{document_id}/candidates")

@@ -9,10 +9,13 @@ import httpx
 from pydantic import ValidationError
 
 from app.models.redaction import LlmDetectionResult
+from app.services.runtime_settings import load_app_settings
 from app.settings import settings
 
 
-class LocalLlmClient:
+class OllamaClient:
+    provider = "ollama"
+
     def __init__(self, base_url: str | None = None, model: str | None = None) -> None:
         self.base_url = (base_url or settings.ollama_base_url).rstrip("/")
         self.model = model or settings.ollama_model
@@ -74,7 +77,7 @@ class LocalLlmClient:
         except Exception as exc:
             return {}, [f"LLM JSON repair pass failed: {exc}"]
         parsed, warning = parse_json_lenient(repaired_raw)
-        warnings = ["LLM response was repaired with a local Ollama JSON cleanup pass."]
+        warnings = ["LLM response was repaired with a local JSON cleanup pass."]
         if warning:
             warnings.append(warning)
         return parsed, warnings
@@ -88,6 +91,78 @@ class LocalLlmClient:
             return True, models, "Connected to Ollama"
         except Exception as exc:
             return False, [], f"Could not connect to Ollama: {exc}"
+
+
+class LlamaCppClient:
+    provider = "llama.cpp"
+
+    def __init__(self, base_url: str | None = None, model: str | None = None) -> None:
+        self.base_url = (base_url or settings.llama_cpp_base_url).rstrip("/")
+        self.model = model or settings.llama_cpp_model
+
+    async def generate_json(self, prompt: str) -> tuple[dict[str, Any], list[str]]:
+        warnings: list[str] = []
+        payload = {
+            "prompt": f"/no_think\n{prompt}",
+            "temperature": 0,
+            "n_predict": 4096,
+            "cache_prompt": True,
+        }
+        if self.model:
+            payload["model"] = self.model
+
+        try:
+            async with httpx.AsyncClient(timeout=180) as client:
+                response = await client.post(f"{self.base_url}/completion", json=payload)
+                response.raise_for_status()
+                body = response.json()
+                raw = body.get("content") or body.get("response") or body.get("text") or ""
+        except Exception as exc:
+            return {}, [f"llama.cpp request failed: {exc}"]
+
+        parsed, repair_warning = parse_json_lenient(raw)
+        if repair_warning:
+            warnings.append(repair_warning)
+        return parsed, warnings
+
+    async def list_models(self) -> tuple[bool, list[str], str]:
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                response = await client.get(f"{self.base_url}/health")
+                if response.status_code == 404:
+                    response = await client.get(f"{self.base_url}/")
+                response.raise_for_status()
+            return True, [self.model] if self.model else [], "Connected to internal llama.cpp runtime"
+        except Exception as exc:
+            return False, [], f"Could not connect to llama.cpp runtime: {exc}"
+
+
+class LocalLlmClient:
+    def __init__(
+        self,
+        base_url: str | None = None,
+        model: str | None = None,
+        provider: str | None = None,
+    ) -> None:
+        runtime_settings = load_app_settings()
+        selected = (provider or runtime_settings.llm_provider).lower()
+        if selected in {"llama", "llama.cpp", "llamacpp"}:
+            self.client = LlamaCppClient(
+                base_url=base_url or runtime_settings.llama_cpp_base_url,
+                model=model or runtime_settings.llama_cpp_model,
+            )
+        else:
+            self.client = OllamaClient(
+                base_url=base_url or runtime_settings.ollama_base_url,
+                model=model or runtime_settings.ollama_model,
+            )
+        self.provider = self.client.provider
+
+    async def generate_json(self, prompt: str) -> tuple[dict[str, Any], list[str]]:
+        return await self.client.generate_json(prompt)
+
+    async def list_models(self) -> tuple[bool, list[str], str]:
+        return await self.client.list_models()
 
 
 def load_prompt(name: str) -> str:
