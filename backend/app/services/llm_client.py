@@ -103,22 +103,27 @@ class LlamaCppClient:
     async def generate_json(self, prompt: str) -> tuple[dict[str, Any], list[str]]:
         warnings: list[str] = []
         payload = {
-            "prompt": f"/no_think\n{prompt}",
+            "prompt": (
+                "/no_think\n"
+                "Return one valid JSON object only. Do not include markdown, analysis, or extra text.\n\n"
+                f"{prompt}"
+            ),
             "temperature": 0,
-            "n_predict": 4096,
+            "n_predict": 1024,
             "cache_prompt": True,
+            "stop": ["```"],
         }
         if self.model:
             payload["model"] = self.model
 
         try:
-            async with httpx.AsyncClient(timeout=180) as client:
+            async with httpx.AsyncClient(timeout=90) as client:
                 response = await client.post(f"{self.base_url}/completion", json=payload)
                 response.raise_for_status()
                 body = response.json()
                 raw = body.get("content") or body.get("response") or body.get("text") or ""
         except Exception as exc:
-            return {}, [f"llama.cpp request failed: {exc}"]
+            return {}, [f"Local AI model request failed; rule-based PHI detection was used instead. Details: {exc}"]
 
         parsed, repair_warning = parse_json_lenient(raw)
         if repair_warning:

@@ -9,7 +9,7 @@ from app.services.llm_client import LocalLlmClient, load_prompt, validate_detect
 from app.services.rule_detector import detect_rule_candidates
 
 
-MAX_CHARS_PER_CHUNK = 12000
+MAX_CHARS_PER_CHUNK = 5000
 
 
 async def detect_phi(parsed: ParsedDocument) -> tuple[list[RedactionCandidate], list[str]]:
@@ -22,6 +22,8 @@ async def detect_phi(parsed: ParsedDocument) -> tuple[list[RedactionCandidate], 
         prompt = prompt_template.replace("{{DOCUMENT_TEXT}}", chunk)
         payload, llm_warnings = await llm.generate_json(prompt)
         warnings.extend(llm_warnings)
+        if not payload:
+            continue
         result = validate_detection_payload(payload)
         llm_results.append(result)
         warnings.extend(result.warnings)
