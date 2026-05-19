@@ -100,8 +100,6 @@ const statusTone: Record<string, "neutral" | "green" | "amber" | "red" | "blue">
   error: "red",
 };
 
-const AI_ANALYSIS_TIMEOUT_MS = 22_000;
-
 function errorMessage(error: unknown, fallback: string) {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
@@ -110,21 +108,6 @@ function errorMessage(error: unknown, fallback: string) {
 
 function sleep(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
-  return new Promise((resolve, reject) => {
-    const timeout = window.setTimeout(() => resolve(null), ms);
-    promise
-      .then((value) => {
-        window.clearTimeout(timeout);
-        resolve(value);
-      })
-      .catch((error) => {
-        window.clearTimeout(timeout);
-        reject(error);
-      });
-  });
 }
 
 function buildLiveAnalysisHits(text: string): LiveAnalysisHit[] {
@@ -163,28 +146,6 @@ function buildLiveAnalysisHits(text: string): LiveAnalysisHit[] {
     .filter((hit) => hit.start < 6000)
     .sort((a, b) => a.start - b.start)
     .slice(0, 28);
-}
-
-function liveHitsToCandidates(documentId: string, hits: LiveAnalysisHit[]): RedactionCandidate[] {
-  const now = new Date().toISOString();
-  return hits.map((hit) => ({
-    id: `fallback_${hit.id}`,
-    document_id: documentId,
-    exact_text: hit.exactText,
-    normalized_text: hit.exactText.toLowerCase().replace(/\s+/g, " ").trim(),
-    category: hit.category,
-    confidence: hit.confidence,
-    reason: hit.reason,
-    source: "user",
-    page_number: null,
-    bbox: null,
-    start_char: hit.start,
-    end_char: hit.end,
-    surrounding_context: "",
-    status: "pending",
-    replacement_text: "[REDACTED]",
-    created_at: now,
-  }));
 }
 
 export default function App() {
@@ -255,7 +216,6 @@ export default function App() {
     setLiveAnalysisHits([]);
     setLiveAnalysisStage("parsing");
     setScreen("analysis");
-    let revealTimer: number | undefined;
     try {
       await sleep(80);
       setStatus("parsing");
@@ -263,40 +223,33 @@ export default function App() {
       setParsedText(parsed.text);
       const plannedHits = buildLiveAnalysisHits(parsed.text);
       setLiveAnalysisStage("scanning");
-      let revealIndex = 0;
-      revealTimer = window.setInterval(() => {
-        revealIndex = Math.min(revealIndex + 1, plannedHits.length);
-        setLiveAnalysisHits(plannedHits.slice(0, revealIndex));
-        if (revealIndex >= plannedHits.length && revealTimer) {
-          window.clearInterval(revealTimer);
-          revealTimer = undefined;
-        }
-      }, 360);
       setStatus("analyzing");
-      window.setTimeout(() => setLiveAnalysisStage("model"), Math.min(1600, Math.max(700, plannedHits.length * 140)));
-      await ensureLocalRuntimeReady();
-      const result = await withTimeout(api.analyzeDocument(documentId), AI_ANALYSIS_TIMEOUT_MS);
-      if (revealTimer) {
-        window.clearInterval(revealTimer);
-        revealTimer = undefined;
+
+      const analysisPromise = (async () => {
+        await ensureLocalRuntimeReady();
+        return api.analyzeDocument(documentId);
+      })();
+
+      const revealDelay = plannedHits.length > 14 ? 520 : 680;
+      for (let index = 0; index < plannedHits.length; index += 1) {
+        await sleep(index === 0 ? 260 : revealDelay);
+        setLiveAnalysisHits(plannedHits.slice(0, index + 1));
       }
-      setLiveAnalysisHits(plannedHits);
+
+      if (plannedHits.length === 0) {
+        await sleep(900);
+      }
+
+      setLiveAnalysisStage("model");
+      const result = await analysisPromise;
       setLiveAnalysisStage("finalizing");
-      if (result) {
-        setCandidates(result.candidates);
-        setWarnings(result.warnings);
-      } else {
-        setCandidates(liveHitsToCandidates(documentId, plannedHits));
-        setWarnings([
-          "The selected local AI model is still loading or responding slowly. Phi Shield moved you to review with fast local rule detections so the workflow does not get stuck.",
-        ]);
-      }
+      setCandidates(result.candidates);
+      setWarnings(result.warnings);
       setStatus("ready for review");
       await sleep(650);
       setScreen("review");
       await refreshHomeData();
     } catch (err) {
-      if (revealTimer) window.clearInterval(revealTimer);
       setStatus("error");
       setError(errorMessage(err, "Analysis failed"));
     } finally {

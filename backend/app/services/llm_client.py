@@ -117,7 +117,7 @@ class LlamaCppClient:
             payload["model"] = self.model
 
         try:
-            async with httpx.AsyncClient(timeout=45) as client:
+            async with httpx.AsyncClient(timeout=180) as client:
                 response = await client.post(f"{self.base_url}/completion", json=payload)
                 response.raise_for_status()
                 body = response.json()
