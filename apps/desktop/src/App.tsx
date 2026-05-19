@@ -42,10 +42,20 @@ import type {
 } from "./types/api";
 import { CATEGORIES as CATEGORY_OPTIONS } from "./types/api";
 
-type Screen = "home" | "upload" | "review" | "profile" | "batch" | "report" | "settings";
+type Screen = "home" | "upload" | "analysis" | "review" | "profile" | "batch" | "report" | "settings";
 type StatusText = "idle" | "uploaded" | "parsing" | "analyzing" | "ready for review" | "error";
 type SetupRuntime = "llama.cpp" | "ollama";
 type AppPhase = "loading" | "model" | "workspace";
+type LiveAnalysisStage = "idle" | "parsing" | "scanning" | "model" | "finalizing";
+type LiveAnalysisHit = {
+  id: string;
+  exactText: string;
+  category: RedactionCategory;
+  confidence: number;
+  start: number;
+  end: number;
+  reason: string;
+};
 
 const RECOMMENDED_MODELS = [
   {
@@ -96,6 +106,48 @@ function errorMessage(error: unknown, fallback: string) {
   return fallback;
 }
 
+function sleep(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function buildLiveAnalysisHits(text: string): LiveAnalysisHit[] {
+  const hits: LiveAnalysisHit[] = [];
+  const seen = new Set<string>();
+  const addMatches = (category: RedactionCategory, pattern: RegExp, reason: string, confidence: number) => {
+    for (const match of text.matchAll(pattern)) {
+      const exactText = match[0]?.trim();
+      if (!exactText || match.index == null || exactText.length < 2) continue;
+      const start = match.index + (match[0].indexOf(exactText) || 0);
+      const end = start + exactText.length;
+      const key = `${category}:${start}:${exactText.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      hits.push({
+        id: `live_${category}_${start}_${hits.length}`,
+        exactText,
+        category,
+        confidence,
+        start,
+        end,
+        reason,
+      });
+    }
+  };
+
+  addMatches("EMAIL", /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "Email pattern", 0.98);
+  addMatches("URL", /\b(?:https?:\/\/|www\.)[^\s)]+/gi, "URL pattern", 0.94);
+  addMatches("PHONE", /\b(?:\+?\d{1,3}[-.\s]?)?(?:\(?\d{2,4}\)?[-.\s]?){2,4}\d{2,4}\b/g, "Phone or numeric contact pattern", 0.9);
+  addMatches("DATE", /\b(?:\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4})\b/gi, "Date pattern", 0.88);
+  addMatches("MEDICAL_RECORD_NUMBER", /\b(?:MRN|MR|Dossier|Record)\s*[:#-]?\s*[A-Z0-9-]{4,}\b/gi, "Medical record label pattern", 0.9);
+  addMatches("ACCOUNT_NUMBER", /\b(?:Account|Acct|Claim|Case)\s*[:#-]?\s*[A-Z0-9-]{5,}\b/gi, "Account or case label pattern", 0.86);
+  addMatches("IP_ADDRESS", /\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "IP address pattern", 0.96);
+
+  return hits
+    .filter((hit) => hit.start < 6000)
+    .sort((a, b) => a.start - b.start)
+    .slice(0, 28);
+}
+
 export default function App() {
   const [appPhase, setAppPhase] = useState<AppPhase>("loading");
   const [screen, setScreen] = useState<Screen>("home");
@@ -112,6 +164,8 @@ export default function App() {
   const [activeProfile, setActiveProfile] = useState<RedactionProfile | null>(null);
   const [verification, setVerification] = useState<VerificationResult | null>(null);
   const [apiBase, setApiBase] = useState("http://127.0.0.1:8000");
+  const [liveAnalysisHits, setLiveAnalysisHits] = useState<LiveAnalysisHit[]>([]);
+  const [liveAnalysisStage, setLiveAnalysisStage] = useState<LiveAnalysisStage>("idle");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -157,22 +211,49 @@ export default function App() {
     if (!documentId) return;
     setBusy(true);
     setError(null);
+    setWarnings([]);
+    setCandidates([]);
+    setLiveAnalysisHits([]);
+    setLiveAnalysisStage("parsing");
+    setScreen("analysis");
+    let revealTimer: number | undefined;
     try {
       await ensureLocalRuntimeReady();
       setStatus("parsing");
       const parsed = await api.parseDocument(documentId);
       setParsedText(parsed.text);
+      const plannedHits = buildLiveAnalysisHits(parsed.text);
+      setLiveAnalysisStage("scanning");
+      let revealIndex = 0;
+      revealTimer = window.setInterval(() => {
+        revealIndex = Math.min(revealIndex + 1, plannedHits.length);
+        setLiveAnalysisHits(plannedHits.slice(0, revealIndex));
+        if (revealIndex >= plannedHits.length && revealTimer) {
+          window.clearInterval(revealTimer);
+          revealTimer = undefined;
+        }
+      }, 360);
       setStatus("analyzing");
+      window.setTimeout(() => setLiveAnalysisStage("model"), Math.min(1200, Math.max(420, plannedHits.length * 120)));
       const result = await api.analyzeDocument(documentId);
+      if (revealTimer) {
+        window.clearInterval(revealTimer);
+        revealTimer = undefined;
+      }
+      setLiveAnalysisHits(plannedHits);
+      setLiveAnalysisStage("finalizing");
       setCandidates(result.candidates);
       setWarnings(result.warnings);
       setStatus("ready for review");
+      await sleep(650);
       setScreen("review");
       await refreshHomeData();
     } catch (err) {
+      if (revealTimer) window.clearInterval(revealTimer);
       setStatus("error");
       setError(errorMessage(err, "Analysis failed"));
     } finally {
+      setLiveAnalysisStage("idle");
       setBusy(false);
     }
   }
@@ -398,6 +479,14 @@ export default function App() {
               onFile={handleFile}
               onAnalyze={analyzeCurrentDocument}
               canAnalyze={Boolean(documentId)}
+            />
+          )}
+          {screen === "analysis" && (
+            <LiveAnalysisScreen
+              filename={filename}
+              parsedText={parsedText}
+              hits={liveAnalysisHits}
+              stage={liveAnalysisStage}
             />
           )}
           {screen === "review" && (
@@ -790,6 +879,7 @@ function screenLabel(screen: Screen) {
   const labels: Record<Screen, string> = {
     home: "Home",
     upload: "Upload sample",
+    analysis: "Live analysis",
     review: "Review highlights",
     profile: "Profiles",
     batch: "Batch redaction",
@@ -803,6 +893,7 @@ function screenTitle(screen: Screen) {
   const titles: Record<Screen, string> = {
     home: "Local redaction workspace",
     upload: "Teach Phi Shield with one sample",
+    analysis: "Streaming candidate detection",
     review: "Review and preview redactions",
     profile: "Redaction profiles",
     batch: "Batch redaction",
@@ -1074,6 +1165,140 @@ function UploadScreen({
       </div>
     </div>
   );
+}
+
+function LiveAnalysisScreen({
+  filename,
+  parsedText,
+  hits,
+  stage,
+}: {
+  filename: string;
+  parsedText: string;
+  hits: LiveAnalysisHit[];
+  stage: LiveAnalysisStage;
+}) {
+  const stageCopy: Record<LiveAnalysisStage, string> = {
+    idle: "Preparing local analysis",
+    parsing: "Parsing document layout",
+    scanning: "Scanning direct identifiers",
+    model: "Local AI reviewing narrative PHI",
+    finalizing: "Preparing review highlights",
+  };
+  const categoryCounts = hits.reduce<Record<string, number>>((acc, hit) => {
+    acc[hit.category] = (acc[hit.category] || 0) + 1;
+    return acc;
+  }, {});
+
+  return (
+    <div className="live-analysis">
+      <div className="live-analysis-head">
+        <div>
+          <div className="phi-section-label">Live local analysis</div>
+          <h1>{stageCopy[stage]}</h1>
+          <p>{filename || "Selected document"} is being processed locally. Candidate highlights appear as soon as the local scanner identifies likely PHI.</p>
+        </div>
+        <div className="live-analysis-meter">
+          <span>{hits.length}</span>
+          <strong>candidate spans</strong>
+        </div>
+      </div>
+
+      <div className="live-analysis-grid">
+        <section className="live-doc-panel">
+          <div className="live-doc-toolbar">
+            <span>{filename || "Document preview"}</span>
+            <em>{stage === "model" ? "AI pass running" : "rule scan active"}</em>
+          </div>
+          <div className="live-doc-page">
+            <div className="live-scan-line" />
+            {parsedText ? renderLiveHighlightedText(parsedText, hits) : (
+              <div className="live-doc-empty">Extracting text and layout blocks...</div>
+            )}
+          </div>
+        </section>
+
+        <aside className="live-wizard">
+          <div className="live-wizard-title">Redaction stream</div>
+          <div className="live-category-cloud">
+            {Object.entries(categoryCounts).length === 0 ? (
+              <span className="live-muted">Waiting for first span...</span>
+            ) : (
+              Object.entries(categoryCounts).map(([category, count]) => (
+                <span key={category} className="live-category-pill" style={liveCategoryStyle(category)}>
+                  {prettyLiveCategory(category)} <strong>{count}</strong>
+                </span>
+              ))
+            )}
+          </div>
+
+          <div className="live-hit-list scroll">
+            {hits.slice().reverse().map((hit, index) => (
+              <div key={hit.id} className="live-hit-card" style={{ animationDelay: `${Math.min(index, 8) * 55}ms` }}>
+                <span className="live-hit-dot" style={{ background: liveCategoryColor(hit.category).dot }} />
+                <div>
+                  <div className="live-hit-top">
+                    <strong>{prettyLiveCategory(hit.category)}</strong>
+                    <em>{percent(hit.confidence)}</em>
+                  </div>
+                  <div className="live-hit-text">{hit.exactText}</div>
+                  <div className="live-hit-reason">{hit.reason}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function renderLiveHighlightedText(text: string, hits: LiveAnalysisHit[]) {
+  const excerpt = text.slice(0, 6000);
+  const visibleHits = hits
+    .filter((hit) => hit.start < excerpt.length)
+    .sort((a, b) => a.start - b.start);
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  for (const hit of visibleHits) {
+    if (hit.start < cursor) continue;
+    if (hit.start > cursor) nodes.push(excerpt.slice(cursor, hit.start));
+    nodes.push(
+      <mark key={hit.id} className="live-doc-highlight" style={liveHighlightStyle(hit.category)}>
+        {excerpt.slice(hit.start, Math.min(hit.end, excerpt.length))}
+      </mark>,
+    );
+    cursor = Math.min(hit.end, excerpt.length);
+  }
+  if (cursor < excerpt.length) nodes.push(excerpt.slice(cursor));
+  return <pre className="live-doc-text">{nodes}</pre>;
+}
+
+function liveCategoryColor(category: string) {
+  const map: Record<string, { bg: string; text: string; dot: string; mark: string }> = {
+    DATE: { bg: "#fdf2e9", text: "#a04000", dot: "#e67e22", mark: "rgba(230,126,34,0.22)" },
+    DATE_OF_BIRTH: { bg: "#fef5e0", text: "#b7791f", dot: "#f39c12", mark: "rgba(243,156,18,0.24)" },
+    EMAIL: { bg: "#e0f7fa", text: "#155e75", dot: "#0891b2", mark: "rgba(6,182,212,0.20)" },
+    PHONE: { bg: "#e0f7fa", text: "#155e75", dot: "#0891b2", mark: "rgba(6,182,212,0.20)" },
+    IP_ADDRESS: { bg: "#f1f5f9", text: "#334155", dot: "#64748b", mark: "rgba(100,116,139,0.18)" },
+    URL: { bg: "#f1f5f9", text: "#334155", dot: "#64748b", mark: "rgba(100,116,139,0.18)" },
+    MEDICAL_RECORD_NUMBER: { bg: "#f0e6f6", text: "#6c3483", dot: "#8e44ad", mark: "rgba(142,68,173,0.24)" },
+    ACCOUNT_NUMBER: { bg: "#fee2e2", text: "#991b1b", dot: "#ef4444", mark: "rgba(239,68,68,0.2)" },
+  };
+  return map[category] ?? { bg: "#f1f5f9", text: "#475569", dot: "#94a3b8", mark: "rgba(100,116,139,0.14)" };
+}
+
+function liveCategoryStyle(category: string): CSSProperties {
+  const color = liveCategoryColor(category);
+  return { background: color.bg, color: color.text };
+}
+
+function liveHighlightStyle(category: string): CSSProperties {
+  return { background: liveCategoryColor(category).mark };
+}
+
+function prettyLiveCategory(category: string) {
+  return category.replace(/_/g, " ");
 }
 
 
