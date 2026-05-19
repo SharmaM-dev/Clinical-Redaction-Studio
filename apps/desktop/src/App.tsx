@@ -218,7 +218,7 @@ export default function App() {
     setScreen("analysis");
     let revealTimer: number | undefined;
     try {
-      await ensureLocalRuntimeReady();
+      await sleep(80);
       setStatus("parsing");
       const parsed = await api.parseDocument(documentId);
       setParsedText(parsed.text);
@@ -234,7 +234,8 @@ export default function App() {
         }
       }, 360);
       setStatus("analyzing");
-      window.setTimeout(() => setLiveAnalysisStage("model"), Math.min(1200, Math.max(420, plannedHits.length * 120)));
+      window.setTimeout(() => setLiveAnalysisStage("model"), Math.min(1600, Math.max(700, plannedHits.length * 140)));
+      await ensureLocalRuntimeReady();
       const result = await api.analyzeDocument(documentId);
       if (revealTimer) {
         window.clearInterval(revealTimer);
