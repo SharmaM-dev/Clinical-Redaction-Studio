@@ -117,13 +117,13 @@ class LlamaCppClient:
             payload["model"] = self.model
 
         try:
-            async with httpx.AsyncClient(timeout=90) as client:
+            async with httpx.AsyncClient(timeout=45) as client:
                 response = await client.post(f"{self.base_url}/completion", json=payload)
                 response.raise_for_status()
                 body = response.json()
                 raw = body.get("content") or body.get("response") or body.get("text") or ""
         except Exception as exc:
-            return {}, [f"Local AI model request failed; rule-based PHI detection was used instead. Details: {exc}"]
+            return {}, [f"Local AI model did not return structured candidates in time, so fast local rule detection was used for this pass. Details: {exc}"]
 
         parsed, repair_warning = parse_json_lenient(raw)
         if repair_warning:

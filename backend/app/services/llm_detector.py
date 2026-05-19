@@ -9,7 +9,7 @@ from app.services.llm_client import LocalLlmClient, load_prompt, validate_detect
 from app.services.rule_detector import detect_rule_candidates
 
 
-MAX_CHARS_PER_CHUNK = 5000
+MAX_CHARS_PER_CHUNK = 2500
 
 
 async def detect_phi(parsed: ParsedDocument) -> tuple[list[RedactionCandidate], list[str]]:
