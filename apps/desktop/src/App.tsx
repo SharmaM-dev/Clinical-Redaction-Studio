@@ -230,12 +230,12 @@ export default function App() {
     setWarnings([]);
     setCandidates([]);
     setLiveAnalysisHits([]);
-    setLiveAnalysisStage("parsing");
+    setLiveAnalysisStage(parsedText ? "scanning" : "parsing");
     setScreen("analysis");
     try {
       await sleep(80);
       setStatus("parsing");
-      const textForAnalysis = parsedDocumentId === documentId && parsedText ? parsedText : (await api.parseDocument(documentId)).text;
+      const textForAnalysis = parsedText || (await api.parseDocument(documentId)).text;
       setParsedText(textForAnalysis);
       setParsedDocumentId(documentId);
       const plannedHits = buildLiveAnalysisHits(textForAnalysis);
@@ -500,10 +500,12 @@ export default function App() {
           )}
           {screen === "analysis" && (
             <LiveAnalysisScreen
+              documentId={documentId}
               filename={filename}
               parsedText={parsedText}
               hits={liveAnalysisHits}
               stage={liveAnalysisStage}
+              apiBase={apiBase}
             />
           )}
           {screen === "review" && (
@@ -1185,16 +1187,22 @@ function UploadScreen({
 }
 
 function LiveAnalysisScreen({
+  documentId,
   filename,
   parsedText,
   hits,
   stage,
+  apiBase,
 }: {
+  documentId: string | null;
   filename: string;
   parsedText: string;
   hits: LiveAnalysisHit[];
   stage: LiveAnalysisStage;
+  apiBase: string;
 }) {
+  const [pageImageUrl, setPageImageUrl] = useState<string | null>(null);
+  const [preview, setPreview] = useState<RedactionPreviewResponse | null>(null);
   const stageCopy: Record<LiveAnalysisStage, string> = {
     idle: "Preparing local analysis",
     parsing: "Parsing document layout",
@@ -1206,6 +1214,38 @@ function LiveAnalysisScreen({
     acc[hit.category] = (acc[hit.category] || 0) + 1;
     return acc;
   }, {});
+  const firstPage = preview?.pages?.[0];
+  const firstPageRects = (preview?.redactions ?? []).filter((item) => item.page_number === 1);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPageImageUrl(null);
+    if (!documentId) return;
+    void getBackendDataUrl(`/documents/${documentId}/pages/1.png?zoom=2`, "image/png")
+      .then((url) => {
+        if (!cancelled) setPageImageUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setPageImageUrl(`${apiBase}/documents/${documentId}/pages/1.png?zoom=2`);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBase, documentId]);
+
+  useEffect(() => {
+    if (!documentId || hits.length === 0) {
+      setPreview(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      api
+        .previewRedactions(documentId, liveHitsPreviewPayload(hits))
+        .then(setPreview)
+        .catch(() => setPreview(null));
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [documentId, hits]);
 
   return (
     <div className="live-analysis">
@@ -1229,8 +1269,32 @@ function LiveAnalysisScreen({
           </div>
           <div className="live-doc-page">
             <div className="live-scan-line" />
-            {parsedText ? renderLiveHighlightedText(parsedText, hits) : (
-              <div className="live-doc-empty">Extracting text and layout blocks...</div>
+            {pageImageUrl ? (
+              <div className="live-pdf-stage">
+                <img src={pageImageUrl} alt={`${filename || "PDF"} page 1`} className="live-pdf-image" />
+                {firstPage && firstPageRects.map((item, index) => {
+                  const [x0, y0, x1, y1] = item.rect;
+                  const color = liveCategoryColor(item.category);
+                  return (
+                    <div
+                      key={`${item.exact_text}-${index}`}
+                      className="live-pdf-rect"
+                      style={{
+                        left: `${(x0 / firstPage.width) * 100}%`,
+                        top: `${(y0 / firstPage.height) * 100}%`,
+                        width: `${((x1 - x0) / firstPage.width) * 100}%`,
+                        height: `${((y1 - y0) / firstPage.height) * 100}%`,
+                        borderColor: color.dot,
+                        background: color.bg,
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            ) : parsedText ? (
+              renderLiveHighlightedText(parsedText, hits)
+            ) : (
+              <div className="live-doc-empty">Preparing PDF preview...</div>
             )}
           </div>
         </section>
@@ -1289,6 +1353,21 @@ function renderLiveHighlightedText(text: string, hits: LiveAnalysisHit[]) {
   }
   if (cursor < excerpt.length) nodes.push(excerpt.slice(cursor));
   return <pre className="live-doc-text">{nodes}</pre>;
+}
+
+function liveHitsPreviewPayload(hits: LiveAnalysisHit[]): ReviewPayloadItem[] {
+  return hits.map((hit) => ({
+    exact_text: hit.exactText,
+    category: hit.category,
+    page_number: null,
+    bbox: null,
+    start_char: hit.start,
+    end_char: hit.end,
+    status: "accepted",
+    action: "redact",
+    replacement_text: "[REDACTED]",
+    reviewer_note: "",
+  }));
 }
 
 function liveCategoryColor(category: string) {
