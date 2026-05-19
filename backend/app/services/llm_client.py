@@ -123,7 +123,7 @@ class LlamaCppClient:
                 body = response.json()
                 raw = body.get("content") or body.get("response") or body.get("text") or ""
         except Exception as exc:
-            return {}, [f"Local AI model did not return structured candidates in time, so fast local rule detection was used for this pass. Details: {exc}"]
+            return {}, [f"Local AI did not return valid structured candidates, so fast local rule detection completed this pass. Details: {exc}"]
 
         parsed, repair_warning = parse_json_lenient(raw)
         if repair_warning:

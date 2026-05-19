@@ -157,6 +157,7 @@ export default function App() {
   const [filename, setFilename] = useState("");
   const [fileType, setFileType] = useState("");
   const [parsedText, setParsedText] = useState("");
+  const [parsedDocumentId, setParsedDocumentId] = useState<string | null>(null);
   const [status, setStatus] = useState<StatusText>("idle");
   const [candidates, setCandidates] = useState<RedactionCandidate[]>([]);
   const [selectedCandidateIds, setSelectedCandidateIds] = useState<Set<string>>(new Set());
@@ -196,14 +197,29 @@ export default function App() {
       setFilename(uploadResult.filename);
       setFileType(uploadResult.file_type.toUpperCase());
       setParsedText("");
+      setParsedDocumentId(null);
       setStatus("uploaded");
       setScreen("upload");
+      void prepareDocumentText(uploadResult.document_id);
       await refreshHomeData();
     } catch (err) {
       setStatus("error");
       setError(errorMessage(err, "Upload failed"));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function prepareDocumentText(targetDocumentId: string) {
+    setStatus("parsing");
+    try {
+      const parsed = await api.parseDocument(targetDocumentId);
+      setParsedText(parsed.text);
+      setParsedDocumentId(targetDocumentId);
+      setStatus("uploaded");
+    } catch (err) {
+      setStatus("error");
+      setError(errorMessage(err, "Could not prepare document preview"));
     }
   }
 
@@ -219,9 +235,10 @@ export default function App() {
     try {
       await sleep(80);
       setStatus("parsing");
-      const parsed = await api.parseDocument(documentId);
-      setParsedText(parsed.text);
-      const plannedHits = buildLiveAnalysisHits(parsed.text);
+      const textForAnalysis = parsedDocumentId === documentId && parsedText ? parsedText : (await api.parseDocument(documentId)).text;
+      setParsedText(textForAnalysis);
+      setParsedDocumentId(documentId);
+      const plannedHits = buildLiveAnalysisHits(textForAnalysis);
       setLiveAnalysisStage("scanning");
       setStatus("analyzing");
 
